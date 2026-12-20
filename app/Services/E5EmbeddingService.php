@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Obtains query-time embeddings from the multilingual-e5-small model.
@@ -62,6 +63,10 @@ class E5EmbeddingService
             return [];
         }
 
+        if ($this->isGradioEndpoint()) {
+            return $this->embedQueryViaGradio($query);
+        }
+
         $timeout = (int) config('lawse.vector.query_embedding.timeout', 20);
         $headers = ['Content-Type' => 'application/json'];
 
@@ -85,10 +90,139 @@ class E5EmbeddingService
             return [];
         }
 
-        $vector = $this->extractVector($response->json() ?? []);
+        return $this->validateVector($this->extractVector($response->json() ?? []));
+    }
 
-        // Reject vectors of the wrong shape: blending dimensions from
-        // different models silently corrupts every similarity score.
+    /**
+     * Two-step Gradio Space flow: POST {"data": [query]} to the
+     * /gradio_api/call/predict endpoint, then poll the returned
+     * event_id and parse the server-sent-events body.
+     *
+     * @return array<int, float>
+     */
+    protected function embedQueryViaGradio(string $query): array
+    {
+        $timeout = (int) config('lawse.vector.query_embedding.timeout', 20);
+        $headers = ['Content-Type' => 'application/json'];
+
+        if (filled($apiKey = config('lawse.vector.query_embedding.api_key'))) {
+            $headers['Authorization'] = "Bearer {$apiKey}";
+        }
+
+        $response = Http::asJson()
+            ->withHeaders($headers)
+            ->timeout($timeout)
+            ->post($this->endpoint, ['data' => [$this->applyPrefix($query)]]);
+
+        if ($response->failed()) {
+            \Log::warning('Lawse: gradio embedding submit failed.', [
+                'status' => $response->status(),
+            ]);
+
+            return [];
+        }
+
+        $eventId = $response->json('event_id');
+
+        if (! is_string($eventId) || $eventId === '') {
+            \Log::warning('Lawse: gradio response carried no event_id.');
+
+            return [];
+        }
+
+        $stream = Http::timeout($timeout)->get(rtrim($this->endpoint, '/') . '/' . $eventId);
+
+        if ($stream->failed()) {
+            \Log::warning('Lawse: gradio embedding event stream failed.', [
+                'status' => $stream->status(),
+            ]);
+
+            return [];
+        }
+
+        return $this->validateVector($this->extractGradioVector((string) $stream->body()));
+    }
+
+    /**
+     * Whether the configured endpoint is a Gradio Space predict endpoint
+     * (two-step POST + SSE polling rather than one-shot JSON).
+     */
+    protected function isGradioEndpoint(): bool
+    {
+        return str_contains($this->endpoint, '/gradio_api/call/')
+            || str_contains($this->endpoint, '/call/');
+    }
+
+    /**
+     * Parse a Gradio server-sent-events body into a 1D float vector.
+     *
+     * Finds the `data:` line whose JSON payload decodes into vector
+     * form. Gradio may encode the float array either inline
+     * ([[0.1, ...]]) or as a JSON string inside the array
+     * (["[0.1, ...]"]), so both are handled.
+     *
+     * @return array<int, float>
+     */
+    protected function extractGradioVector(string $body): array
+    {
+        foreach (explode("\n", $body) as $line) {
+            $line = trim($line);
+
+            if (! str_starts_with($line, 'data:')) {
+                continue;
+            }
+
+            $payload = json_decode(substr($line, 5), true);
+
+            if (! is_array($payload) || $payload === []) {
+                continue;
+            }
+
+            // Vector element may be a nested array or a JSON-encoded string.
+            foreach ($payload as $item) {
+                if (is_string($item)) {
+                    $decoded = json_decode($item, true);
+
+                    if (is_array($decoded)) {
+                        $vector = $this->normalizeVector($decoded);
+                        if ($vector !== []) {
+                            return $vector;
+                        }
+                    }
+                    continue;
+                }
+
+                if (is_array($item)) {
+                    $vector = $this->normalizeVector($item);
+                    if ($vector !== []) {
+                        return $vector;
+                    }
+                }
+            }
+
+            // A flat 1D list of numbers is a valid vector on its own.
+            if (array_is_list($payload)) {
+                $vector = $this->normalizeVector($payload);
+                if ($vector !== []) {
+                    return $vector;
+                }
+            }
+        }
+
+        \Log::warning('Lawse: gradio event stream carried no parseable vector.');
+
+        return [];
+    }
+
+    /**
+     * Reject vectors of the wrong shape: blending dimensions from
+     * different models silently corrupts every similarity score.
+     *
+     * @param  array<int, float>  $vector
+     * @return array<int, float>
+     */
+    protected function validateVector(array $vector): array
+    {
         if (count($vector) !== $this->dimensions) {
             \Log::warning('Lawse: e5-small returned a vector of unexpected size.', [
                 'expected' => $this->dimensions,
