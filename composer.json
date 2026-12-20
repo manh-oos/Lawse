@@ -1,4 +1,4 @@
-{
+﻿{
     "$schema": "https://getcomposer.org/schema.json",
     "name": "laravel/laravel",
     "type": "project",
@@ -50,8 +50,7 @@
             "@php artisan test"
         ],
         "post-install-cmd": [
-            "OnnxRuntime\\Vendor::check"
-        ],
+            ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"
@@ -88,3 +87,4 @@
     "minimum-stability": "stable",
     "prefer-stable": true
 }
+
