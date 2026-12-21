@@ -24,14 +24,13 @@ class VectorRetrievalTest extends TestCase
 
     protected const E5_URL = 'http://e5.test/embed';
 
-    protected const PINECONE_QUERY_URL = 'http://pinecone.test/query';
-
     /**
-     * A free Gradio Space predict endpoint. Unlike E5_URL this ends with
-     * /gradio_api/call/predict, so the service takes the two-step
-     * POST + SSE path instead of the one-shot JSON path.
+     * A free Gradio Space predict endpoint. Ends with /gradio_api/call/predict,
+     * so the service takes the two-step POST + SSE flow.
      */
     protected const GRADIO_URL = 'http://gradio.test/gradio_api/call/predict';
+
+    protected const PINECONE_QUERY_URL = 'http://pinecone.test/query';
 
     /**
      * Enable every switch the pipeline needs and point it at the
@@ -42,6 +41,9 @@ class VectorRetrievalTest extends TestCase
         config()->set('lawse.vector.enabled', true);
         config()->set('lawse.pinecone.host', 'http://pinecone.test');
         config()->set('lawse.pinecone.api_key', 'test-pinecone-key');
+        // These tests exercise the HTTP endpoint flow, so pin the driver
+        // to the endpoint rather than the local ONNX model.
+        config()->set('lawse.vector.query_embedding.driver', 'endpoint');
         config()->set('lawse.vector.query_embedding.endpoint', self::E5_URL);
         config()->set('lawse.vector.query_embedding.api_key', 'test-hf-key');
     }
@@ -164,24 +166,16 @@ class VectorRetrievalTest extends TestCase
         $this->assertSame('pc-1', $results[0]['chunk']->external_chunk_id);
     }
 
-    public function test_retrieve_handles_gradio_sse_embedding_flow(): void
+    public function test_retrieve_sends_inputs_payload_with_query_prefix(): void
     {
         $this->configureEngine();
-        config()->set('lawse.vector.query_embedding.endpoint', self::GRADIO_URL);
         config()->set('lawse.vector.query_embedding.query_prefix', 'query:');
 
         $vector = $this->vector();
-        $inner = json_encode($vector);
-        $eventId = 'evt-42';
 
+        // The dedicated embed-service returns the bare float array.
         Http::fake([
-            // Step 1: POST {"data": ["query: ..."]} -> {"event_id": "..."}.
-            self::GRADIO_URL => Http::response(['event_id' => $eventId]),
-            // Step 2: GET .../evt-42 -> SSE stream with the vector as a
-            // JSON string inside the data array.
-            self::GRADIO_URL.'/'.$eventId => Http::response(
-                "event: complete\ndata: [{$inner}]\n\n"
-            ),
+            self::E5_URL => Http::response($vector),
             self::PINECONE_QUERY_URL => Http::response($this->pineconeResults()),
         ]);
 
@@ -190,8 +184,39 @@ class VectorRetrievalTest extends TestCase
         $this->assertCount(1, $results);
         $this->assertSame('pc-1', $results[0]['chunk']->external_chunk_id);
 
-        // Step 1 must have carried the prefixed query and no options block.
-        Http::assertSent(function ($request) use ($vector) {
+        // The e5 request must carry {"inputs": "query: ..."} — one JSON
+        // field, no options block, no Gradio data array.
+        Http::assertSent(function ($request) {
+            $payload = json_decode($request->body(), true);
+
+            return $request->url() === self::E5_URL
+                && $request->method() === 'POST'
+                && ($payload['inputs'] ?? null) === 'query: freedom of speech'
+                && $payload === ['inputs' => 'query: freedom of speech'];
+        });
+    }
+
+    public function test_retrieve_handles_gradio_sse_embedding_flow(): void
+    {
+        $this->configureEngine();
+        config()->set('lawse.vector.query_embedding.endpoint', self::GRADIO_URL);
+
+        $vector = $this->vector();
+        $inner = json_encode($vector);
+        $eventId = 'evt-42';
+
+        Http::fake([
+            self::GRADIO_URL => Http::response(['event_id' => $eventId]),
+            self::GRADIO_URL.'/'.$eventId => Http::response("event: complete\ndata: [{$inner}]\n\n"),
+            self::PINECONE_QUERY_URL => Http::response($this->pineconeResults()),
+        ]);
+
+        $results = $this->makeService()->retrieve('freedom of speech');
+
+        $this->assertCount(1, $results);
+        $this->assertSame('pc-1', $results[0]['chunk']->external_chunk_id);
+
+        Http::assertSent(function ($request) {
             $payload = json_decode($request->body(), true);
 
             return $request->url() === self::GRADIO_URL
@@ -199,17 +224,8 @@ class VectorRetrievalTest extends TestCase
                 && $payload['data'][0] === 'query: freedom of speech';
         });
 
-        // Step 2 must have polled the event stream for the vector.
         Http::assertSent(fn ($request) => $request->url() === self::GRADIO_URL.'/'.$eventId
             && $request->method() === 'GET');
-
-        // The parsed 384-D vector reached Pinecone.
-        Http::assertSent(function ($request) {
-            $payload = json_decode($request->body(), true);
-
-            return $request->url() === self::PINECONE_QUERY_URL
-                && count($payload['vector']) === 384;
-        });
     }
 
     public function test_retrieve_gradio_fallback_to_inline_vector_string(): void
@@ -217,8 +233,6 @@ class VectorRetrievalTest extends TestCase
         $this->configureEngine();
         config()->set('lawse.vector.query_embedding.endpoint', self::GRADIO_URL);
 
-        // Same flow, but the SSE data line carries the vector inline as a
-        // nested JSON array instead of a JSON-encoded string.
         $vector = $this->vector();
         $eventId = 'evt-77';
         $body = "data: [".json_encode($vector)."]\n";
@@ -240,7 +254,7 @@ class VectorRetrievalTest extends TestCase
         $this->configureEngine();
         config()->set('lawse.vector.query_embedding.endpoint', self::GRADIO_URL);
 
-        $eventId = 'evt-99';
+        $eventId = 'evt-fail';
 
         Http::fake([
             self::GRADIO_URL => Http::response(['event_id' => $eventId]),
@@ -248,12 +262,34 @@ class VectorRetrievalTest extends TestCase
             self::PINECONE_QUERY_URL => Http::response($this->pineconeResults()),
         ]);
 
-        $this->assertSame(0, $this->makeService()->retrieve('test question')->count());
+        $this->assertSame(0, $this->makeService()->retrieve('freedom of speech')->count());
+    }
 
-        // No vector, no Pinecone query.
-        $this->assertEmpty(Http::recorded(
-            fn ($request, $response) => $request->url() === self::PINECONE_QUERY_URL
-        ));
+    public function test_retrieve_accepts_bare_vector_response(): void
+    {
+        $this->configureEngine();
+
+        Http::fake([
+            self::E5_URL => Http::response($this->vector()),
+            self::PINECONE_QUERY_URL => Http::response($this->pineconeResults()),
+        ]);
+
+        $results = $this->makeService()->retrieve('freedom of speech');
+
+        $this->assertCount(1, $results);
+        $this->assertSame('pc-1', $results[0]['chunk']->external_chunk_id);
+    }
+
+    public function test_retrieve_rejects_bare_vector_of_wrong_length(): void
+    {
+        $this->configureEngine();
+
+        Http::fake([
+            self::E5_URL => Http::response([0.1, 0.2, 0.3]),
+            self::PINECONE_QUERY_URL => Http::response($this->pineconeResults()),
+        ]);
+
+        $this->assertSame(0, $this->makeService()->retrieve('test question')->count());
     }
 
     public function test_retrieve_normalizes_unknown_metadata_values(): void

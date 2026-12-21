@@ -1,4 +1,4 @@
-﻿{
+{
     "$schema": "https://getcomposer.org/schema.json",
     "name": "laravel/laravel",
     "type": "project",
@@ -7,6 +7,8 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "ankane/onnxruntime": "^0.3.9",
+        "codewithkyrian/tokenizers": "^2.1",
         "laravel/framework": "^12.0",
         "laravel/tinker": "^2.10.1",
         "smalot/pdfparser": "^2.15"
@@ -49,8 +51,6 @@
             "@php artisan config:clear --ansi",
             "@php artisan test"
         ],
-        "post-install-cmd": [
-            ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"
@@ -87,4 +87,3 @@
     "minimum-stability": "stable",
     "prefer-stable": true
 }
-

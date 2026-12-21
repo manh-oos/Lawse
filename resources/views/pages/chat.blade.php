@@ -34,16 +34,36 @@
     <div class="lawse-container lawse-container--chat">
         @if (($result = session('chat_result')) !== null)
             @if ($result['status'] === 'no_evidence')
-                <div class="alert alert--error" role="alert">
-                    {{ $isUrdu
-                        ? 'اس سوال کے لیے ابھی کوئی متعلقہ قانونی شق نہیں ملی۔ متعلقہ قوانین میں سے تلاش کریں یا سوال دوبارہ لکھیں۔ یہ تحقیقی معاونت ہے، قانونی مشورہ نہیں۔'
-                        : 'No relevant provisions were found in the law corpus for this question yet. Try rephrasing or a related provision — treat any answer as research support, not legal advice.' }}
+                <div class="alert alert--error chat-result" role="alert">
+                    <p class="chat-result__lead">
+                        {{ $isUrdu
+                            ? 'اس سوال کے لیے قانونی دستاویزات سے معاونِ شق نہیں ملی۔'
+                            : 'No supporting provisions were found in the law corpus for this question yet.' }}
+                    </p>
+                    <div class="chat-result__actions">
+                        <button type="button" class="chip js-rephrase">
+                            {{ $isUrdu ? 'سوال دوبارہ لکھیں' : 'Rephrase your question' }}
+                        </button>
+                        <a class="chip" href="{{ route('sources.index') }}">
+                            {{ $isUrdu ? 'قانونی مصادر دیکھیں' : 'Browse legal sources' }}
+                        </a>
+                        <a class="chip" href="{{ route('chat.new') }}">
+                            {{ $isUrdu ? 'نیا چیٹ شروع کریں' : 'Start a new chat' }}
+                        </a>
+                    </div>
                 </div>
             @else
-                <div class="alert alert--success" role="status">
-                    {{ $isUrdu
-                        ? count($result['citations']) . ' متعلقہ شقیں شواہد کے طور پر درج کی گئیں۔'
-                        : count($result['citations']) . ' provision' . (count($result['citations']) === 1 ? '' : 's') . ' cited as evidence for your question.' }}
+                <div class="alert alert--success chat-result" role="status">
+                    <p class="chat-result__lead">
+                        {{ $isUrdu
+                            ? count($result['citations']) . ' متعلقہ شقیں شواہد کے طور پر درج کی گئیں۔'
+                            : count($result['citations']) . ' provision' . (count($result['citations']) === 1 ? '' : 's') . ' cited as evidence for your question.' }}
+                    </p>
+                    <div class="chat-result__actions">
+                        <a class="chip" href="{{ route('sources.index') }}">
+                            {{ $isUrdu ? 'تمام قانونی مصادر دیکھیں' : 'View all legal sources' }}
+                        </a>
+                    </div>
                 </div>
             @endif
         @endif
@@ -106,6 +126,7 @@
                 <div class="chat-thread" id="chat-thread">
                     @if ($messages->isEmpty())
                         <div class="chat-welcome">
+                            <span class="chat-welcome__mark" aria-hidden="true"></span>
                             <h1 class="chat-welcome__title">
                                 {{ $isUrdu ? 'پاکستانی قانون کے بارے میں پوچھیں' : 'Ask about Pakistani law' }}
                             </h1>
@@ -113,6 +134,9 @@
                                 {{ $isUrdu
                                     ? 'Lawse پہلے قانونی دستاویزات سے شواہد دکھاتا ہے، پھر جواب دیتا ہے۔'
                                     : 'Lawse shows the provisions it finds before it answers. No login needed — your chat history stays on this device.' }}
+                            </p>
+                            <p class="chat-welcome__label">
+                                {{ $isUrdu ? 'ان میں سے ایک سوال آزمائیں' : 'Try one of these' }}
                             </p>
                             <div class="chat-prompts">
                                 @foreach ($starterPrompts as $prompt)
@@ -125,18 +149,36 @@
                     @endif
 
                     @foreach ($messages as $message)
+                        @php($status = $message->role === 'assistant' ? ($statusMeta[$message->answer_status] ?? null) : null)
                         <article class="chat-message chat-message--{{ $message->role }}">
-                            <div class="chat-message__role">
-                                {{ $message->role === 'user' ? ($isUrdu ? 'آپ' : 'You') : 'Lawse' }}
+                            <div class="chat-message__head">
+                                <span
+                                    class="chat-message__avatar {{ $message->role === 'user' ? 'chat-message__avatar--user' : 'chat-message__avatar--assistant' }}"
+                                    aria-hidden="true"
+                                >{{ $message->role === 'user' ? 'A' : '§' }}</span>
+                                <span class="chat-message__role">
+                                    {{ $message->role === 'user' ? ($isUrdu ? 'آپ' : 'You') : 'Lawse' }}
+                                </span>
+                                @if ($status)
+                                    <span class="badge {{ $status['class'] }}">
+                                        {{ $isUrdu ? ['no_evidence' => 'کوئی شواہد نہیں ملے', 'evidence_found' => 'شواہد ملے', 'unverified' => 'ماخذ غیر تصدیق شدہ'][$message->answer_status] ?? $status['label'] : $status['label'] }}
+                                    </span>
+                                @endif
+                                <time class="chat-message__time" datetime="{{ $message->created_at->toIso8601String() }}">
+                                    {{ $message->created_at->format('g:i a') }}
+                                </time>
                             </div>
 
                             @if ($message->role === 'assistant' && $message->citations->isNotEmpty())
                                 {{-- Answer plus real stored citations only. --}}
-                                <div class="chat-message__body">{{ $message->content }}</div>
+                                <div class="chat-message__body" id="message-{{ $message->id }}">{{ $message->content }}</div>
 
                                 <div class="chat-evidence">
                                     <p class="chat-evidence__title">
                                         {{ $isUrdu ? 'درج شدہ قانونی شقیں' : 'Cited provisions' }}
+                                        <span class="chat-evidence__count">
+                                            {{ $isUrdu ? $message->citations->count() . ' شق' : $message->citations->count() . ' provision' . ($message->citations->count() === 1 ? '' : 's') }}
+                                        </span>
                                     </p>
 
                                     @foreach ($message->citations as $citation)
@@ -154,7 +196,10 @@
                                                         &nbsp;· § {{ $citation->chunk->section_number }}
                                                     @endif
                                                 </div>
-                                                <div class="evidence-card__score">
+                                                <div class="evidence-card__score" title="{{ $isUrdu ? 'مطابقت' : 'Match' }} {{ round($citation->relevance_score * 100) }}%">
+                                                    <span class="evidence-card__meter" aria-hidden="true">
+                                                        <span style="width: {{ round($citation->relevance_score * 100) }}%"></span>
+                                                    </span>
                                                     {{ $isUrdu ? 'مطابقت' : 'match' }} {{ round($citation->relevance_score * 100) }}%
                                                 </div>
                                             </div>
@@ -191,19 +236,21 @@
                                 </div>
                             @endif
 
-                            @if ($message->role === 'assistant' && ($meta = $statusMeta[$message->answer_status] ?? null))
-                                <div class="chat-message__status">
-                                    <span class="badge {{ $meta['class'] }}">
-                                        {{ $isUrdu ? ['no_evidence' => 'کوئی شواہد نہیں ملے', 'evidence_found' => 'شواہد ملے', 'unverified' => 'ماخذ غیر تصدیق شدہ'][$message->answer_status] ?? $meta['label'] : $meta['label'] }}
-                                    </span>
+                            @if ($message->role === 'assistant')
+                                <div class="chat-message__tools">
+                                    <button type="button" class="js-copy" data-target="message-{{ $message->id }}"
+                                            aria-label="{{ $isUrdu ? 'جواب کاپی کریں' : 'Copy answer' }}">
+                                        {{ $isUrdu ? 'کاپی کریں' : 'Copy' }}
+                                    </button>
                                 </div>
                             @endif
                         </article>
                     @endforeach
 
                     <div class="chat-loading" id="chat-loading" hidden>
-                        <span class="chat-loading__dot" aria-hidden="true"></span>
-                        {{ $loadingText }}
+                        <span class="chat-loading__spinner" aria-hidden="true"></span>
+                        <span class="chat-loading__text">{{ $loadingText }}</span>
+                        <span class="chat-loading__step" aria-hidden="true"></span>
                     </div>
                 </div>
 
@@ -239,17 +286,19 @@
                             aria-label="{{ $isUrdu ? 'سوال' : 'Question' }}"
                             required
                             minlength="5"
+                            maxlength="4000"
                         ></textarea>
                         <button type="submit" class="btn btn--primary" id="chat-submit">
                             {{ $isUrdu ? 'بھیجیں' : 'Send' }}
                         </button>
                     </div>
 
-                    <p class="chat-composer__hint">
-                        {{ $isUrdu
-                            ? 'Lawse پہلے وہ شواہد دکھاتا ہے جو اسے ملے۔ یہ تحقیقی معاونت ہے، قانونی مشورہ نہیں۔'
-                            : 'Lawse shows the evidence it finds first. This is research support, not legal advice.' }}
-                    </p>
+                    <div class="chat-composer__footer">
+                        <span class="chat-composer__hint" id="chat-counter" aria-live="polite">
+                            {{ $isUrdu ? 'تفصیلی سوال بہتر نتائج دیتے ہیں۔ یہ تحقیقی معاونت ہے، قانونی مشورہ نہیں۔' : 'More detail yields better results. Research support, not legal advice.' }}
+                        </span>
+                        <span class="chat-composer__count" id="chat-count">0 / 4000</span>
+                    </div>
                 </form>
             </div>
         </div>
@@ -264,6 +313,8 @@
             var thread = document.getElementById('chat-thread');
             var loading = document.getElementById('chat-loading');
             var composer = document.getElementById('chat-composer');
+            var counter = document.getElementById('chat-counter');
+            var count = document.getElementById('chat-count');
 
             function focusComposer() {
                 if (!input) return;
@@ -281,6 +332,18 @@
                 resize();
             }
 
+            // Live character counter next to the composer hint.
+            var counterDefault = counter ? counter.textContent : '';
+            if (input && count) {
+                var updateCount = function () {
+                    var len = input.value.length;
+                    count.textContent = len + ' / 4000';
+                    count.classList.toggle('chat-composer__count--over', len > 3500);
+                };
+                input.addEventListener('input', updateCount);
+                updateCount();
+            }
+
             // Loading state while a question is being answered.
             if (composer) {
                 composer.addEventListener('submit', function () {
@@ -293,7 +356,7 @@
                 });
             }
 
-            // Follow-up chips: tap to prefill the composer (not auto-send).
+            // Follow-up / starter chips: tap to prefill the composer (not auto-send).
             Array.prototype.forEach.call(
                 document.querySelectorAll('.js-followup, .js-prompt'),
                 function (chip) {
@@ -301,9 +364,40 @@
                         var question = chip.getAttribute('data-question') || '';
                         if (input) {
                             input.value = question;
+                            if (counter && counterDefault) counter.textContent = counterDefault;
+                            input.dispatchEvent(new Event('input'));
                             focusComposer();
-                            if (input) input.style.height = Math.min(input.scrollHeight, 160) + 'px';
                         }
+                    });
+                }
+            );
+
+            // "Rephrase" action on the no-evidence alert: focus the composer
+            // and select whatever question text is already there.
+            Array.prototype.forEach.call(
+                document.querySelectorAll('.js-rephrase'),
+                function (btn) {
+                    btn.addEventListener('click', function () {
+                        if (!input) return;
+                        input.focus();
+                        input.select();
+                        focusComposer();
+                    });
+                }
+            );
+
+            // Copy-to-clipboard for assistant answers.
+            Array.prototype.forEach.call(
+                document.querySelectorAll('.js-copy'),
+                function (btn) {
+                    btn.addEventListener('click', function () {
+                        var target = document.getElementById(btn.getAttribute('data-target'));
+                        if (!target || !navigator.clipboard) return;
+                        navigator.clipboard.writeText(target.innerText).then(function () {
+                            var original = btn.textContent;
+                            btn.textContent = '✓ Copied';
+                            setTimeout(function () { btn.textContent = original; }, 1600);
+                        }).catch(function () {});
                     });
                 }
             );

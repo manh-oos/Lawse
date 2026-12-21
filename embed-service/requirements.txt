@@ -1,5 +1,6 @@
-﻿--extra-index-url https://pytorch.org
+﻿--extra-index-url https://download.pytorch.org/whl/cpu
 fastapi
 uvicorn
 torch
 transformers
+onnxruntime

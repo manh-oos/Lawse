@@ -4,8 +4,53 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e5cd6c55dc711a602094424817c05f67",
+    "content-hash": "b80bdfbc54c4561746876331015ecacd",
     "packages": [
+        {
+            "name": "ankane/onnxruntime",
+            "version": "v0.3.9",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/ankane/onnxruntime-php.git",
+                "reference": "5cf3bf05adf501f153b5f251e9cb6609a791b8dc"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/ankane/onnxruntime-php/zipball/5cf3bf05adf501f153b5f251e9cb6609a791b8dc",
+                "reference": "5cf3bf05adf501f153b5f251e9cb6609a791b8dc",
+                "shasum": ""
+            },
+            "require": {
+                "ext-ffi": ">= 8.2",
+                "php": ">= 8.2"
+            },
+            "require-dev": {
+                "ankane/php-memcheck": "^0",
+                "phpunit/phpunit": "^11"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "OnnxRuntime\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Andrew Kane",
+                    "email": "andrew@ankane.org"
+                }
+            ],
+            "description": "Run ONNX models in PHP",
+            "support": {
+                "issues": "https://github.com/ankane/onnxruntime-php/issues",
+                "source": "https://github.com/ankane/onnxruntime-php"
+            },
+            "time": "2026-11-13T12:16:40+00:00"
+        },
         {
             "name": "brick/math",
             "version": "0.14.8",
@@ -139,6 +184,128 @@
                 }
             ],
             "time": "2026-09-06T14:11:38+00:00"
+        },
+        {
+            "name": "codewithkyrian/huggingface",
+            "version": "1.0.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/CodeWithKyrian/huggingface-php.git",
+                "reference": "3e314f05dc448111a04bd2c6baa46d97849a0ac3"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/CodeWithKyrian/huggingface-php/zipball/3e314f05dc448111a04bd2c6baa46d97849a0ac3",
+                "reference": "3e314f05dc448111a04bd2c6baa46d97849a0ac3",
+                "shasum": ""
+            },
+            "require": {
+                "ext-curl": "*",
+                "php": "^8.2",
+                "php-http/discovery": "^1.20",
+                "psr/http-client": "^1.0",
+                "psr/http-factory": "^1.1"
+            },
+            "require-dev": {
+                "friendsofphp/php-cs-fixer": "^3.93",
+                "guzzlehttp/guzzle": "^7.0",
+                "pestphp/pest": "^2.36|^3.5",
+                "phpstan/phpstan": "^2.1",
+                "symfony/var-dumper": "^6.4.11|^7.1.5|^8.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Codewithkyrian\\HuggingFace\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Kyrian Obikwelu",
+                    "email": "koshnawaza@gmail.com"
+                }
+            ],
+            "description": "Hugging Face Hub client for PHP. Manage repositories, run inference, and access thousands of models and datasets with a robust, type-safe API.",
+            "keywords": [
+                "ai",
+                "api",
+                "hub",
+                "huggingface",
+                "inference",
+                "machine learning",
+                "nlp",
+                "php",
+                "sdk",
+                "transformers"
+            ],
+            "support": {
+                "issues": "https://github.com/CodeWithKyrian/huggingface-php/issues",
+                "source": "https://github.com/CodeWithKyrian/huggingface-php/tree/1.0.0"
+            },
+            "time": "2026-02-04T02:23:51+00:00"
+        },
+        {
+            "name": "codewithkyrian/tokenizers",
+            "version": "2.1.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/CodeWithKyrian/tokenizers-php.git",
+                "reference": "fb2b30d2334be145f813718cbba259ee52f1a4ed"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/CodeWithKyrian/tokenizers-php/zipball/fb2b30d2334be145f813718cbba259ee52f1a4ed",
+                "reference": "fb2b30d2334be145f813718cbba259ee52f1a4ed",
+                "shasum": ""
+            },
+            "require": {
+                "codewithkyrian/huggingface": "^1.0",
+                "php": "^8.2"
+            },
+            "require-dev": {
+                "friendsofphp/php-cs-fixer": "^3.91",
+                "guzzlehttp/guzzle": "^7.0",
+                "pestphp/pest": "^2.36.0|^3.5.0",
+                "phpstan/phpstan": "^2.1",
+                "symfony/var-dumper": "^6.4.11|^7.1.5|^8.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Codewithkyrian\\Tokenizers\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "description": "Fast, pure-PHP tokenizer library compatible with Hugging Face tokenizers for encoding and decoding text",
+            "keywords": [
+                "Bert",
+                "bpe",
+                "encoding",
+                "gpt",
+                "huggingface",
+                "llm",
+                "machine-learning",
+                "natural-language-processing",
+                "nlp",
+                "sentencepiece",
+                "text-processing",
+                "tokenization",
+                "tokenizer",
+                "transformers",
+                "wordpiece"
+            ],
+            "support": {
+                "issues": "https://github.com/CodeWithKyrian/tokenizers-php/issues",
+                "source": "https://github.com/CodeWithKyrian/tokenizers-php/tree/2.1.1"
+            },
+            "time": "2026-06-17T21:01:19+00:00"
         },
         {
             "name": "dflydev/dot-access-data",
@@ -2532,6 +2699,84 @@
                 }
             ],
             "time": "2026-11-07T03:57:16+00:00"
+        },
+        {
+            "name": "php-http/discovery",
+            "version": "1.21.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/php-http/discovery.git",
+                "reference": "ada129ac8a187eadcd9ebaaa48ff6f989bd179f6"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/php-http/discovery/zipball/ada129ac8a187eadcd9ebaaa48ff6f989bd179f6",
+                "reference": "ada129ac8a187eadcd9ebaaa48ff6f989bd179f6",
+                "shasum": ""
+            },
+            "require": {
+                "composer-plugin-api": "^1.0|^2.0",
+                "php": "^7.1 || ^8.0"
+            },
+            "conflict": {
+                "nyholm/psr7": "<1.0",
+                "zendframework/zend-diactoros": "*"
+            },
+            "provide": {
+                "php-http/async-client-implementation": "*",
+                "php-http/client-implementation": "*",
+                "psr/http-client-implementation": "*",
+                "psr/http-factory-implementation": "*",
+                "psr/http-message-implementation": "*"
+            },
+            "require-dev": {
+                "composer/composer": "^1.0.2|^2.0",
+                "php-http/httplug": "^1.0 || ^2.0",
+                "php-http/message-factory": "^1.0",
+                "phpspec/phpspec": "^5.1 || ^6.1 || ^7.3 || ^8.0",
+                "sebastian/comparator": "^3.0.5 || ^4.0.8",
+                "symfony/phpunit-bridge": "^6.4.4 || ^7.0.1 || ^8.0"
+            },
+            "type": "composer-plugin",
+            "extra": {
+                "class": "Http\\Discovery\\Composer\\Plugin",
+                "plugin-optional": true
+            },
+            "autoload": {
+                "psr-4": {
+                    "Http\\Discovery\\": "src/"
+                },
+                "exclude-from-classmap": [
+                    "src/Composer/Plugin.php"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Márk Sági-Kazár",
+                    "email": "mark.sagikazar@gmail.com"
+                }
+            ],
+            "description": "Finds and installs PSR-7, PSR-17, PSR-18 and HTTPlug implementations",
+            "homepage": "http://php-http.org",
+            "keywords": [
+                "adapter",
+                "client",
+                "discovery",
+                "factory",
+                "http",
+                "message",
+                "psr17",
+                "psr7"
+            ],
+            "support": {
+                "issues": "https://github.com/php-http/discovery/issues",
+                "source": "https://github.com/php-http/discovery/tree/1.21.0"
+            },
+            "time": "2026-11-29T13:21:59+00:00"
         },
         {
             "name": "phpoption/phpoption",

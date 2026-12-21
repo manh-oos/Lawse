@@ -86,13 +86,16 @@ return [
         'import_batch_size' => 500,
 
         // Hugging Face Inference API endpoint exposing the e5-small model.
+        // The query is POSTed here one-shot (OpenAI/HF JSON shape) or,
+        // for a Gradio Space, via the two-step POST + SSE flow.
         'query_embedding' => [
+            'driver' => env('LAWSE_E5_EMBEDDING_DRIVER', 'onnx'),
             'endpoint' => env('LAWSE_E5_EMBEDDING_ENDPOINT', ''),
             'api_key' => env('LAWSE_E5_EMBEDDING_API_KEY', ''),
             'timeout' => env('LAWSE_E5_EMBEDDING_TIMEOUT', 20),
 
             // e5 models expect an instruction prefix on queries.
-            'query_prefix' => env('LAWSE_E5_QUERY_PREFIX', ''),
+            'query_prefix' => env('LAWSE_E5_QUERY_PREFIX', 'query:'),
         ],
     ],
 
