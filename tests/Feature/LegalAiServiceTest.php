@@ -82,12 +82,11 @@ class LegalAiServiceTest extends TestCase
         $this->assertNull($service->answer($conversation, 'question', $this->evidenceRows(1)));
     }
 
-    public function test_grounded_answer_with_follow_ups(): void
+    public function test_grounded_answer_without_follow_ups(): void
     {
         $response = "Section 5 allows the grant of a patent. [0]\n"
-            . "FOLLOW-UPS:\n"
-            . "- Which type of invention are you describing?\n"
-            . "- What is your jurisdiction?";
+            . "REFERENCES:\n"
+            . "[0] Patents Ordinance, 2000 — Section 5 (federal)";
 
         $service = $this->service($response);
         $conversation = $this->conversation();
@@ -97,7 +96,7 @@ class LegalAiServiceTest extends TestCase
         $this->assertNotNull($result);
         $this->assertStringContainsString('Section 5', $result['answer']);
         $this->assertSame([0], $result['citations']);
-        $this->assertCount(2, $result['follow_ups']);
+        $this->assertSame([], $result['follow_ups']);
     }
 
     public function test_answer_citing_a_row_that_failed_validation_is_rejected(): void
@@ -149,7 +148,8 @@ class LegalAiServiceTest extends TestCase
     {
         // A grounded Urdu response: the admission regex includes Urdu
         // keywords, so we check the flow with Urdu input.
-        $response = "مستند دستیاب نہیں۔\nFOLLOW-UPS:\n- آپ کا علاقہ کیا ہے؟";
+        // Must NOT include citations when evidence is empty.
+        $response = "مستند دستیاب نہیں۔";
 
         $service = $this->service($response);
         $conversation = $this->conversation('ur');
@@ -158,7 +158,7 @@ class LegalAiServiceTest extends TestCase
 
         $this->assertNotNull($result);
         $this->assertSame('مستند دستیاب نہیں۔', $result['answer']);
-        $this->assertCount(1, $result['follow_ups']);
+        $this->assertSame([], $result['follow_ups']);
     }
 
     public function test_unparseable_response_yields_null(): void

@@ -76,6 +76,7 @@ class GeminiService
                     'temperature' => $temperature,
                     'topP'        => 0.95,
                     'topK'        => 40,
+                    'maxOutputTokens' => 2048,
                 ],
             ]);
 

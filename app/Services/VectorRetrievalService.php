@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\LegalChunk;
 use App\Models\LegalDocument;
+use App\Support\LawseText;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -136,7 +137,7 @@ class VectorRetrievalService
 
         $minScore = (float) config('lawse.vector.min_score', 0.10);
 
-        $scored = collect($results)
+        $candidates = collect($results)
             ->map(function (array $match) use ($minScore) {
                 $score = (float) ($match['score'] ?? 0.0);
 
@@ -144,20 +145,223 @@ class VectorRetrievalService
                     return null;
                 }
 
+                $meta = (array) ($match['metadata'] ?? []);
+                $rawText = (string) ($meta['text'] ?? '');
+
+                if (trim($rawText) === '') {
+                    return null;
+                }
+
                 $chunk = $this->upsertEvidenceRow(
                     (string) ($match['id'] ?? ''),
-                    (array) ($match['metadata'] ?? [])
+                    $meta
                 );
 
-                return $chunk === null ? null : [
+                if ($chunk === null) {
+                    return null;
+                }
+
+                return [
                     'chunk' => $chunk,
-                    'score' => round($score, 4),
+                    'score' => $score,
+                    'source' => (string) ($meta['source'] ?? ''),
+                    'artifact' => LawseText::hasSpacingArtifact($rawText),
                 ];
             })
             ->filter()
-            ->take($limit);
+            ->values();
+
+        // e5-small's mean-pooled embeddings are anisotropic: every
+        // match lands in a narrow 0.84-0.89 band, so raw cosine alone
+        // cannot separate relevant provisions from corpus junk. Drop
+        // mirrored copies of the same text, then rerank on topical
+        // term overlap between the query and each chunk.
+        $candidates = $this->dedupeByText($candidates);
+
+        // A chunk truncated mid-word (lowercase opener) cannot be
+        // cited, so mid-word fragments are dropped from the result set
+        // unless they are the only candidates Pinecone returns.
+        $scored = $this->rerank($query, $candidates);
+
+        $intact = $scored->reject(
+            fn (array $row) => LawseText::isFragment((string) $row['chunk']->content)
+        );
+
+        if ($intact->isNotEmpty()) {
+            $scored = $intact;
+        }
+
+        $scored = $scored
+            ->take($limit)
+            ->map(fn (array $row): array => [
+                'chunk' => $row['chunk'],
+                'score' => round($row['score'], 4),
+            ]);
 
         return $scored->values();
+    }
+
+    /**
+     * Keep one representative per provision text. The Pinecone corpus
+     * holds the same ipfs provisions under two sources
+     * ("endomorphosis/..." and "justicedao/..."), and duplicates
+     * crowd out genuinely distinct sections.
+     *
+     * @param  Collection<int, array{chunk: LegalChunk, score: float, source: string, artifact: bool}>  $rows
+     * @return Collection<int, array{chunk: LegalChunk, score: float, source: string, artifact: bool}>
+     */
+    protected function dedupeByText(Collection $rows): Collection
+    {
+        $seen = [];
+
+        return $rows->filter(function (array $row) use (&$seen) {
+            // A provision's text starts with its section number, e.g.
+            // "410. Stolen property...". The normalized leading part of
+            // the text identifies the section across mirrored sources.
+            $key = mb_strtolower(mb_substr(
+                (string) preg_replace('/\s+/u', ' ', LawseText::clean((string) $row['chunk']->content)),
+                0,
+                200
+            ));
+
+            if (isset($seen[$key])) {
+                return false;
+            }
+
+            $seen[$key] = true;
+
+            return true;
+        });
+    }
+
+    /**
+     * Rerank candidates by a keyword signal blended with the raw
+     * vector score. Falls back to plain vector order when the query
+     * shares no topical terms with the pool.
+     *
+     * @param  Collection<int, array{chunk: LegalChunk, score: float, source: string, artifact: bool}>  $rows
+     * @return Collection<int, array{chunk: LegalChunk, score: float, source: string, artifact: bool}>
+     */
+    protected function rerank(string $query, Collection $rows): Collection
+    {
+        if ($rows->isEmpty()) {
+            return $rows;
+        }
+
+        $queryTerms = LawseText::expand(LawseText::terms($query));
+
+        // Term frequencies across the candidate pool, for inverse
+        // document frequency so terms present everywhere ("stolen",
+        // "property" in a theft query) rank below the rare, topical
+        // ones ("mobile", "phone").
+        $poolCount = $rows->count();
+        $termCounts = [];
+
+        foreach ($rows as $row) {
+            foreach (array_keys(LawseText::terms($row['chunk']->content)) as $term) {
+                $termCounts[$term] = ($termCounts[$term] ?? 0) + 1;
+            }
+        }
+
+        $idf = static function (string $term) use ($termCounts, $poolCount): float {
+            $df = $termCounts[$term] ?? 0;
+
+            return $df === 0 || $poolCount === 0 ? 0.0 : log(($poolCount + 1) / ($df + 1));
+        };
+
+        $queryWeights = [];
+        $totalQueryWeight = 0.0;
+
+        foreach ($queryTerms as $term => $frequency) {
+            $weight = $frequency * $idf($term);
+            $queryWeights[$term] = $weight;
+            $totalQueryWeight += $weight;
+        }
+
+        $scored = $rows->map(function (array $row) use ($queryWeights, $totalQueryWeight) {
+            $contentTerms = LawseText::terms($row['chunk']->content);
+
+            $overlap = 0.0;
+
+            foreach ($queryWeights as $term => $weight) {
+                if (isset($contentTerms[$term])) {
+                    $overlap += $weight * min(1.0, $contentTerms[$term]);
+                }
+            }
+
+            // 0 when the query has no weightable terms that match;
+            // otherwise a 0..1 keyword relevance. Normalizing by the
+            // total query weight (not the single largest term) keeps a
+            // chunk that matches several rare terms from outranking
+            // the provision that matches the query's core term.
+            $keyword = $totalQueryWeight > 0 ? min(1.0, $overlap / $totalQueryWeight) : 0.0;
+
+            return [
+                'chunk' => $row['chunk'],
+                'vector' => $row['score'],
+                'keyword' => $keyword,
+                'source' => $row['source'],
+                'artifact' => $row['artifact'],
+            ];
+        });
+
+        // With no topical overlap anywhere in the pool the keyword
+        // signal is absent; keep the proven pure-vector ordering and
+        // scores rather than ranking on noise.
+        if ((float) $scored->max('keyword') < 0.1) {
+            return $scored
+                ->map(function (array $row) {
+                    $row['score'] = $row['vector'];
+
+                    unset($row['vector'], $row['keyword']);
+
+                    return $row;
+                })
+                ->sortByDesc('score')
+                ->values();
+        }
+
+        return $scored
+            ->map(function (array $row) {
+                $score = $row['keyword'] * 0.6 + ($row['vector'] - 0.80) * 0.4;
+
+                // Spacing-artifact chunks (corrupted corpus exports)
+                // rank last: their cleaned text is citable, but a
+                // clean copy of the same provision must beat them.
+                if ($row['artifact']) {
+                    $score -= 0.15;
+                }
+
+                // Table-of-contents chunks list many sections and
+                // match by number noise; push them below real text.
+                if (LawseText::looksLikeTableOfContents((string) $row['chunk']->content)) {
+                    $score -= 0.20;
+                }
+
+                // Chunks truncated mid-word (lowercase opener) read as
+                // junk fragments and must not top the citation list.
+                if (LawseText::isFragment((string) $row['chunk']->content)) {
+                    $score -= 0.25;
+                }
+
+                // Amendment notes and footnotes cite no operative law;
+                // a strong penalty drops them below the positive band
+                // so the downstream filter removes them outright.
+                if (LawseText::isAmendmentNote((string) $row['chunk']->content)) {
+                    $score -= 0.35;
+                }
+
+                $row['score'] = $score;
+
+                unset($row['keyword'], $row['vector'], $row['artifact']);
+
+                return $row;
+            })
+            // Drop candidates whose blend is not meaningfully positive:
+            // residual junk carries only vector-band noise.
+            ->filter(fn (array $row) => $row['score'] > 0.05)
+            ->sortByDesc('score')
+            ->values();
     }
 
     /**
@@ -173,7 +377,7 @@ class VectorRetrievalService
             return null;
         }
 
-        $text = trim((string) ($meta['text'] ?? ''));
+        $text = LawseText::clean((string) ($meta['text'] ?? ''));
 
         if ($text === '') {
             // Nothing citable or verifiable in this match.
@@ -196,6 +400,13 @@ class VectorRetrievalService
 
         // Refresh mutable fields when the metadata carries newer values.
         $dirty = false;
+
+        if ((int) $chunk->legal_document_id !== (int) $document->id) {
+            // The row pre-dates the current title derivation and still
+            // points at a junk document; re-attach it.
+            $chunk->legal_document_id = $document->id;
+            $dirty = true;
+        }
 
         if ((string) $chunk->content !== $text) {
             $chunk->content = $text;
@@ -226,7 +437,7 @@ class VectorRetrievalService
      */
     protected function upsertDocument(array $meta): LegalDocument
     {
-        $title = trim((string) ($meta['title'] ?? $meta['source'] ?? 'Untitled provision'));
+        $title = $this->documentTitle($meta);
 
         $documentType = (string) ($meta['source_type'] ?? '');
 
@@ -261,6 +472,60 @@ class VectorRetrievalService
         );
 
         return $document;
+    }
+
+    /**
+     * Derive a human document title for a match. Corpus metadata often
+     * carries no title and falls back to raw upload filenames
+     * ("administratorac6862547...pdf"); those are unsuitable as
+     * display names, so a filename-style source is dropped in favor of
+     * a section-aware fallback built from the chunk's own heading and
+     * section number.
+     *
+     * @param  array<string, mixed>  $meta
+     */
+    protected function documentTitle(array $meta): string
+    {
+        foreach (['title'] as $field) {
+            $value = $this->stringOrNull($meta[$field] ?? null);
+
+            if ($value !== null && ! $this->looksLikeFilename($value)) {
+                return $value;
+            }
+        }
+
+        $heading = $this->stringOrNull($meta['heading'] ?? null);
+        $section = $this->stringOrNull($meta['section'] ?? $meta['section_number'] ?? null);
+
+        if ($heading !== null || $section !== null) {
+            $label = trim((string) $heading . ' ' . (string) $section);
+
+            if ($label !== '') {
+                return $label . ' — provision';
+            }
+        }
+
+        $source = $this->stringOrNull($meta['source'] ?? null);
+
+        // Dataset paths ("AyeshaJadoon/Pakistan_Laws_Dataset") are
+        // collection labels, not document names.
+        if ($source !== null && ! $this->looksLikeFilename($source) && ! str_contains($source, '/')) {
+            return $source;
+        }
+
+        return 'Legal provision';
+    }
+
+    /**
+     * Whether a string is a raw file upload name rather than a real
+     * document title: lowercase stem + hex chunk + file extension.
+     */
+    protected function looksLikeFilename(string $value): bool
+    {
+        return (bool) preg_match(
+            '/^[A-Za-z0-9_\-]+[0-9a-f]{8,}(?:\.[A-Za-z0-9]{2,5})?$/u',
+            $value
+        );
     }
 
     /**

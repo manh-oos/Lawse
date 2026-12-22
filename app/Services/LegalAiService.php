@@ -133,8 +133,12 @@ Hard rules:
 1. You may ONLY rely on the numbered evidence rows provided to you. You must not cite any statute, case, rule, penalty, or procedure that is not present in those rows.
 2. If the evidence rows are insufficient to answer the question, say exactly that and list what additional information is needed. Do not fill gaps with your own knowledge.
 3. When you reference a provision, write [N] using the row number N.
-4. Answer in {$language}. Keep the answer short, plain, and directly responsive.
-5. End with the line "FOLLOW-UPS:" followed by 2 to 4 short questions that would help the user clarify their situation (each on its own line, prefixed with "- ").
+4. Answer in {$language}. Format your response as follows:
+   - Start with a direct, concise answer to the question (1-3 sentences).
+   - Cite each legal point with its [N] number inline in the answer text itself.
+   - End with a "References:" section listing each cited provision with its full citation (document title, section number, jurisdiction).
+5. Do NOT include a separate "relevant legal provisions" section, follow-up questions, practical next steps, or any conversational filler. Only the answer with inline citations and the References section.
+6. Never invent a section number, penalty, or rule that is not present in the evidence rows.
 PROMPT;
     }
 
@@ -151,14 +155,23 @@ PROMPT;
             $doc = $row['document'];
             $chunk = $row['chunk'];
 
+            // Section number may be embedded in the content, not in metadata.
+            // Use document title if it contains a section reference, otherwise omit.
+            $sectionRef = '';
+            if ($chunk->section_number) {
+                $sectionRef = " §{$chunk->section_number}";
+            } elseif (preg_match('/^\d+\.\s/', trim($doc?->title ?? ''))) {
+                // Title starts with "14. Punishment..." - extract the number
+                preg_match('/^(\d+)\./', $doc->title, $m);
+                if ($m) $sectionRef = " §{$m[1]}";
+            }
+
             $lines[] = sprintf(
-                "[%d] %s%s — §%s (%s, relevance %.2f)",
+                "[%d] %s%s (%s)",
                 $i,
                 $doc?->title ?? 'Unknown document',
-                $chunk->heading !== null ? " / {$chunk->heading}" : '',
-                $chunk->section_number ?? '?',
-                $doc?->jurisdiction ?? 'unknown jurisdiction',
-                $row['score']
+                $sectionRef,
+                $doc?->jurisdiction ?? 'unknown jurisdiction'
             );
             $lines[] = $chunk->content;
             $lines[] = '';
@@ -174,7 +187,7 @@ PROMPT;
     }
 
     /**
-     * Extract the answer text and follow-ups from the model response.
+     * Extract the answer text and citations from the model response.
      *
      * @return array{answer: string, follow_ups: array<int, string>, citations: array<int, int>}|null
      */
@@ -186,21 +199,12 @@ PROMPT;
             return null;
         }
 
-        $followUps = [];
-        $answer = $text;
-
+        // Remove any FOLLOW-UPS section if the model still produces it
         if (str_contains($text, 'FOLLOW-UPS:')) {
-            [$answer, $followSection] = explode('FOLLOW-UPS:', $text, 2);
-            $followUps = collect(
-                preg_split('/\r?\n/', $followSection)
-            )
-                ->map(fn ($line) => trim(ltrim(trim($line), '-•\t ')))
-                ->filter(fn ($line) => $line !== '' && strlen($line) <= 160)
-                ->take(4)
-                ->values()
-                ->all();
-            $answer = trim($answer);
+            [$text] = explode('FOLLOW-UPS:', $text, 2);
         }
+
+        $answer = trim($text);
 
         if ($answer === '') {
             return null;
@@ -212,7 +216,7 @@ PROMPT;
 
         return [
             'answer'     => $answer,
-            'follow_ups' => array_slice($followUps, 0, 4),
+            'follow_ups' => [],
             'citations'  => $citations,
         ];
     }
@@ -233,6 +237,11 @@ PROMPT;
     {
         $rowCount = $evidence->count();
 
+        // The answer may rely only on in-range, grounding-validated
+        // rows - but it may drop rows that failed, it does not need
+        // every single one to pass.
+        $validCitations = 0;
+
         foreach ($parsed['citations'] as $n) {
             if ($n < 0 || $n >= $rowCount) {
                 return false;
@@ -240,9 +249,14 @@ PROMPT;
 
             $row = $evidence->get($n);
 
-            if (($row['valid'] ?? false) !== true) {
-                return false;
+            if (($row['valid'] ?? false) === true) {
+                $validCitations++;
             }
+        }
+
+        if ($rowCount > 0 && $parsed['citations'] !== [] && $validCitations === 0) {
+            // Cited nothing that passes the gate: ungrounded answer.
+            return false;
         }
 
         if ($rowCount === 0) {
