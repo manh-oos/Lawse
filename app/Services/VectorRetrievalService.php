@@ -129,7 +129,10 @@ class VectorRetrievalService
             return collect();
         }
 
-        $results = $response->json('results') ?? [];
+        // Pinecone's newer API returns matches under "matches"; the older
+        // form used "results". Accept either so retrieval keeps working
+        // as the remote shape evolves.
+        $results = $response->json('matches') ?? $response->json('results') ?? [];
 
         $minScore = (float) config('lawse.vector.min_score', 0.10);
 
